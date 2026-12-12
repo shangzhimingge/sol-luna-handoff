@@ -48,6 +48,8 @@ const retiredTerraHashes = new Set([
   '49BAA5F4707F6F97117A106BC6380E63CD71D4A5EE79DE4257B9F0742D18C16A',
 ]);
 const knownLegacySkillDigests = new Set([
+  // First 3.0 main snapshot (b1747e8), before the linked-entrypoint fix.
+  '3da1efc1a4bb92b415c51b3f5a4ab0e09bff0812ba95b04a726b28caa84a1fb9',
   '23030ef008cfc7f8d82b61f9fc9639b0de0e5ecc4a8f27b4b8d7dc0f6fe18e00',
   '04ed8cc9f7cd7361d423fc03db7fce6dd9916615e9fe3c0a9e56e221e1858600',
   '9bd7838e897c033d600f7caa93a282c36284034f4d8e9215f68fb8edac879baa',

@@ -1,7 +1,5 @@
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { planModels } from './model-policy.mjs';
+import { isEntryModule, planModels } from './model-policy.mjs';
 
 // Inputs are evidence collected by the coordinator, not keyword matches on user prose.
 const risks = new Set([
@@ -127,7 +125,7 @@ export function recover(task, policy) {
   return { action: 'escalate', from, executor, scope, corrections, reason: cause, runtime: 'unconfirmed' };
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (isEntryModule(import.meta.url)) {
   try {
     const [, , home, json] = process.argv;
     if (!home) throw new Error('Usage: route.mjs CODEX_HOME [JSON] (default stdin)');

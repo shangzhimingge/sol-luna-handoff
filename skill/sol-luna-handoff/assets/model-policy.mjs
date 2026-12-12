@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -131,7 +131,15 @@ export function renderAgent(template, model) {
   return template.replace(modelLine, 'model = "' + model + '"');
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+// Node resolves the entry module through symlinks, but argv[1] can still
+// contain /var instead of /private/var on macOS, or a Windows junction.
+export function isEntryModule(url) {
+  const entry = process.argv[1];
+  if (!entry || !existsSync(entry)) return false;
+  return pathToFileURL(entry).href === url || pathToFileURL(realpathSync(entry)).href === url;
+}
+
+if (isEntryModule(import.meta.url)) {
   try {
     const [command, home] = process.argv.slice(2);
     if (command !== 'resolve' || !home || process.argv.length !== 4) throw new Error('Usage: model-policy.mjs resolve CODEX_HOME');

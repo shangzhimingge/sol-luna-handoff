@@ -925,3 +925,38 @@ test('global rules round-trip UTF-8 BOM and missing final newline byte for byte'
     assert.deepEqual(readFileSync(global), Buffer.from(original));
   }
 });
+
+test('installed route and resolver emit JSON when launched through a linked directory', (t) => {
+  const home = makeCodexHome(t);
+  assert.equal(runCli(home).status, 0);
+  const alias = path.join(home, 'linked-skill');
+  symlinkSync(path.join(home, 'skills', 'sol-luna-handoff'), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const invoke = (script, args) => {
+    const result = spawnSync(process.execPath, [path.join(alias, 'assets', script), ...args], {
+      encoding: 'utf8', input: JSON.stringify({ live: { 'gpt-6.2-sol': ['medium'] } }),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.trim(), script + ' did not run through the alias');
+    return JSON.parse(result.stdout);
+  };
+  assert.equal(invoke('model-policy.mjs', ['resolve', home]).selected.sol, 'gpt-6.2-sol');
+  assert.equal(invoke('route.mjs', [home]).executor.role, 'sol_executor');
+});
+
+test('the initial 3.0 main snapshot upgrades without accepting modified files', (t) => {
+  const initial = 'b1747e8728ecc242de27bf884a4b193195d5a887';
+  if (!hasGitCommit(initial)) return t.skip('initial 3.0 commit absent');
+  const home = makeCodexHome(t);
+  const target = path.join(home, 'skills', 'sol-luna-handoff');
+  restoreTaggedSkill(initial, target);
+  const route = path.join(target, 'assets', 'route.mjs');
+  const original = readFileSync(route);
+  writeFileSync(route, Buffer.concat([original, Buffer.from('// local change')]));
+  const before = snapshot(home);
+  assert.match(runCli(home).stderr, /Installed Skill collision/);
+  assert.deepEqual(snapshot(home), before);
+  writeFileSync(route, original);
+  const installed = runCli(home);
+  assert.equal(installed.status, 0, installed.stderr);
+  assertInstalled(home);
+});
