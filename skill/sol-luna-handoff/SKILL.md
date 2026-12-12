@@ -1,125 +1,45 @@
 ---
 name: sol-luna-handoff
-description: Use when handling any task that creates, modifies, fixes, refactors, reviews, tests, configures, or documents software or project artifacts.
+description: Use when creating, modifying, fixing, refactoring, reviewing, testing, configuring or documenting software or project artifacts.
 ---
 
-# Sol-Luna Workflow
+# Adaptive project workflow
 
-Select the least costly Sol-Luna route that satisfies the task's scope and risk, then advance automatically without pausing for routine confirmation.
+Only the coordinator routes. A delegated agent follows its bounded brief, reports evidence and stops; never launch a nested workflow. Optimize for a correct result at the lowest **total** planning, execution, handoff, verification and rework cost. Advance without routine confirmation; approvals still apply.
 
-## Preflight
+## Preflight (local, no network)
 
-1. Read `$CODEX_HOME/sol-luna-handoff.json`, where `CODEX_HOME` defaults to `~/.codex`. The only current document is schema version `2` with `workflow` equal to `sol-luna`. A missing document selects this sole workflow. An exact schema-version-1 managed document requires running the installer to migrate it. For malformed, customized, or unsupported content, return `NEEDS_CONTEXT` with the exact configuration problem before routing.
-2. Resolve the model policy without writing: run `node "$SKILL_ROOT/assets/model-policy.mjs" resolve "$CODEX_HOME"` (resolve the default Codex home and this loaded Skill's absolute root first). Use the returned `selected.sol` and `selected.luna`; `preferred` is informational. Only a fresh local catalogue can change automatic choices. If the installed policy is invalid, report the problem rather than guessing.
-3. Check whether `sol_planner`, `sol_compact_planner`, `luna_scout`, `luna_executor`, and `luna_fast_executor` are selectable.
-4. If any are absent, the workflow requires migration, or the model policy reports `changed: true`, refresh the managed agents with `scripts/install-agents.ps1` from this Skill directory, within the parent task's permissions. On a model-only refresh use `-AgentsOnly`; on non-Windows use the standalone CLI `models refresh`. If discovery still reflects the old configuration, use the resolved model in an explicit fallback dispatch when the client supports it, or start a new task to load the updated TOMLs.
-5. Preserve the parent task's sandbox and approval settings.
+1. Resolve this Skill's absolute root and `CODEX_HOME` (default `~/.codex`). Expect `sol-luna-handoff.json` with exactly `{"schemaVersion":3,"workflow":"adaptive-multi-model"}`. A missing document selects this workflow. Use the full installer for exact managed v1/v2 migrations; report NEEDS_CONTEXT for malformed or customized state. Never edit global model defaults.
+2. Run `node "$SKILL_ROOT/assets/model-policy.mjs" resolve "$CODEX_HOME"`. Read selected, installed, availability, reasons and changed. Stop on configuration errors. For a managed install with a pending model change, refresh within permission using `node "$SKILL_ROOT/scripts/installer.mjs" models refresh` or `scripts/install-agents.ps1 -AgentsOnly` and resolve again. If changes are out of scope, keep the installed configuration and restrict work to matching confirmed roles. Do not reinstall repeatedly.
+3. Check selectable roles and the active client's model/effort list when exposed. Never infer entitlement from API support, a TOML, a cache, or a different CLI. Intersect that list with policy; reject absent/incompatible pins. If cache is stale/missing, retained models require live confirmation. When roles are stale, use the matching current context or a supported explicit model and effort under the same restrictions, otherwise exclude that role or request a new session. An advertised role is not proof of actual execution.
+4. Preserve parent sandbox, approvals, network restrictions and billing. Planner, scout and review work is read-only; executors write only assigned workspace paths. TOML sandbox requests alone may not enforce isolation. If a required boundary is not enforceable, stop. Never opt into Fast, Ultrafast, Persistent, paid API, extra credits or elevated permissions to finish a task.
 
-## Deterministic routing
+## Decide once, from evidence
 
-Follow this state machine in order. Scout is the only delegation allowed before the final route is emitted.
+Use `node "$SKILL_ROOT/assets/route.mjs" "$CODEX_HOME"` with one JSON object on stdin. This read-only decision helper does **not** start agents. Supply counts `files`, `lines`, `subsystems` when known, booleans `simple` (mechanical/local low risk), `acceptance` (explicit), and `risks`. Include `live` as a map of offered exact IDs to supported effort arrays when known, and `unavailable` as role names that cannot be used. Example:
+```json
+{"files":2,"lines":45,"subsystems":1,"simple":true,"acceptance":true,"risks":[]}
+```
 
-### State 1 - classify Tier
+Classify in this order:
 
-Classify in this exact order: Tier 3, Tier 1, then Tier 2.
+- **Tier 3**: more than 8 expected changed files or any of `architecture`, `unknown-cause`, `unbounded`, `security`, `permissions`, `migration`, `public-api`, `concurrency`, `state`, `destructive`, `deployment`, `compatibility`, `complex-ui`, `large-project`, `full-verification`. Include authentication/cryptography, data or dependency migrations, cross-module compatibility risk, async/state hazards and explicit full verification. Resolve ambiguity or mark unbounded.
+- **Tier 1**: simple, at most 2 expected changed files, at most 100 expected changed lines, one subsystem and explicit acceptance. Unknown bounds fail this test. Typos, small config adjustments, local syntax fixes. Luna Low implements and self-verifies; Luna Medium if needed. No separate scout, plan, review or Astra. A cheaper capable current context may finish inline instead.
+- **Tier 2**: other bounded tasks, including ordinary plugin, Java, UI, tests and limited refactors. One Sol Medium context plans inline, implements and tests. Set `lowRiskBrief` only for a predefined low-risk, separately checkable subtask suitable for Luna Medium. Use read-only `sol_compact_planner` (≤400 output tokens) only for a real unresolved bounded decision. Review only on failed/incomplete checks, scope drift or residual concern. Reclassify new architecture, unknown cause or integration risk before further edits.
 
-| Tier | Exact predicate |
-| --- | --- |
-| **Tier 3** | Select if **any** Tier 3 predicate below is true. |
-| **Tier 1** | Select only if **all** are true: at most 2 expected changed files; at most 100 expected changed lines; exactly 1 subsystem; an explicit acceptance condition; and no Tier 3 predicate. Unknown file, line, subsystem, or acceptance bounds fail this Tier 1 test. |
-| **Tier 2** | Default to Tier 2 when Tier 3 is false and any Tier 1 condition is false. This includes bounded work of 3 to 8 files and bounded cross-component integration. |
+Set `missingEvidence` only if targeted local inspection is insufficient (unclear cross-module chain, broad search or >500 log lines with a missing fact). Use at most one read-only Luna Low scout (≤250 output tokens); reuse its paths, symbols and findings. Recompute the route from its evidence, never repeat the scan.
 
-Tier 3 predicates are: more than 8 expected changed files; security; authentication; authorization or permissions; cryptography; data migration; a destructive operation; deployment; a public API; concurrency; a dependency migration; architecture or an architectural decision; ambiguous requirements or scope that cannot be bounded before editing; or an explicit user request for full verification.
+**Tier 3 direct** by default: keep planning, experiments, implementation and full verification in one Astra Medium context. Use High for architecture, hard root causes, security or complex review. Set `coupled` when decisions depend on implementation feedback. For **handoff**, set `separable` only for independent phases with stable decisions and a real review benefit: read-only Astra High plans → Sol Medium (High for `difficultPlan`) implements → reuse the same Astra planner for read-only verification. Optional Luna work must be isolated and cheaper. If Astra is unavailable, use Sol High; if Sol is unavailable use suitable Astra or bounded Luna only, else report BLOCKED. Direct verification is mandatory, a separate reviewer is not. Set `independentReview` for required independent checks; `astra_planner` also serves as reviewer, with `sol_planner` as fallback. Set `reviewOnly` for review-only requests; never assign them a write role.
 
-Do not infer low risk from missing information. Resolve it with the conditional Scout when applicable; otherwise the ambiguity predicate selects Tier 3.
+Prefer the matching active context; use the returned named role only for necessary delegation. Use fresh bounded briefs, not full history. Keep one owner per file; parallelize only disjoint, independently testable work with an integration owner. If a role is unavailable, record it and decide again without that role; never retry an unavailable role or reuse a rejected selection. If the helper reports blocked, stop and state the missing capability.
 
-### State 2 - decide and run Scout
+Emit a concise route **before** execution, e.g.:
+`Route: Tier 2 | Strategy: direct | Scout: none | Planner: inline | Executor: Sol/Medium | Reviewer: conditional | Reason: bounded plugin | Runtime: unconfirmed`
+Label the planned model separately from actual model/effort; confirm only from client dispatch or request evidence. Report deviations, fallback reason and session reload needs.
 
-Tier 1 always records `Scout: no` and skips Scout. For Tier 2 and Tier 3 only, apply the Conditional Scout triggers below. When Scout is required, dispatch `luna_scout` and wait for its compressed evidence. Otherwise record that Scout was skipped. Do not emit the final route line before Scout has completed or been skipped.
+## Corrections and continuity
 
-### State 3 - decide Planner
-
-Use the task brief plus completed Scout evidence when present. Tier 1 selects `none`. Tier 2 selects `compact` only when a planning trigger below applies and otherwise selects `none`. Tier 3 always selects `full`.
-
-### State 4 - decide Executor
-
-Every tier selects Luna. Tier 1 uses `luna_fast_executor`; Tier 2 and Tier 3 use `luna_executor`.
-
-### State 5 - emit the final route
-
-Emit exactly one final route line immediately before Planner or Executor delegation:
-
-`Route: Tier N - {reason}; Scout: yes|no; Planner: none|compact|full; Executor: luna`
-
-After emitting the line, delegate the selected Planner when it is `compact` or `full`, then delegate the selected Executor. Treat the emitted line as the unique final routing decision for that routing pass; only a tier upgrade starts a new pass.
-
-## Conditional Scout for Tier 2 and Tier 3
-
-Use `luna_scout` when any one of these discovery conditions is true:
-
-- relevant files or key symbols are not located and the search must cross more than one subsystem;
-- diagnostic logs, traces, or error material contain more than 500 lines;
-- the modules crossed by the call chain are unclear;
-- a planner would otherwise need a broad repository search.
-
-Skip Scout when the exact files, symbols, constraints, and acceptance criteria are known. The Scout is read-only and returns at most **250 output tokens** containing only candidate paths and symbols, the shortest call chain, key evidence, and remaining unknowns. Store raw search and log output in a task-local file and pass only its path plus the compressed report.
-
-## Tier behavior
-
-### Tier 1: direct Luna
-
-Set `Scout: no; Planner: none; Executor: luna`. Dispatch `luna_fast_executor` with task-local instructions, relevant paths, the acceptance condition, and focused checks. It implements, runs the checks, inspects the diff, and self-verifies. Skip Sol and Scout.
-
-### Tier 2: conditional planning and Luna execution
-
-Run `luna_scout` only when a Conditional Scout trigger applies. Run `sol_compact_planner` only when at least one planning trigger applies:
-
-- after Scout, the root cause still requires a choice among multiple candidate approaches;
-- the change crosses multiple subsystems with ordering or dependency relationships;
-- compatibility constraints or a new cross-file invariant exist;
-- the acceptance criteria permit multiple implementations with material tradeoffs.
-
-The compact plan must fit within **400 output tokens** and contain only scope and non-goals, ordered steps, affected files, checks, and acceptance criteria. If no planning trigger applies, the coordinator creates an explicit task brief and records `Planner: none`.
-
-Dispatch `luna_executor` with the task brief or binding plan. Luna resolves ordinary implementation details and locally diagnosable failures inside the bounded scope. Multi-file work, business logic, and ordinary local debugging remain in scope when the strategy is explicit and the result is independently verifiable. Luna does not invent shared-interface semantics, broaden scope, or pursue a non-local unknown failure. If a binding decision is missing or required scope exceeds the brief or plan, Luna stops before further edits and returns `UPGRADE_NEEDED` with preserved evidence for compact Sol replanning or tier reclassification.
-
-Invoke `sol_planner` with high reasoning for verification only when at least one evidence trigger occurs:
-
-- a fresh required check fails;
-- discovered scope expands beyond the task brief or plan;
-- the executor reports a remaining concern;
-- acceptance evidence is incomplete;
-- the resulting diff diverges from the task brief or plan.
-
-With no evidence trigger, Luna's fresh checks, diff inspection, and self-review complete the route.
-
-### Tier 3: Sol-Luna-Sol
-
-Run `luna_scout` first only when a Conditional Scout trigger applies. Dispatch `sol_planner` with high reasoning to produce the root cause or architecture, constraints, ordered plan, checks, and acceptance criteria. Then dispatch `luna_executor` with that binding plan. Finally, send the plan, acceptance criteria, executor report, diff summary, and fresh evidence to the same `sol_planner` for mandatory high-reasoning verification.
-
-The verifier returns `VERIFIED` or a bounded numbered findings list naming the failed criterion, evidence, and required correction.
-
-## Shared controls
-
-- Keep exactly one active main executor at a time. Luna implementation reports fit within **300 output tokens**, excluding raw command output stored in task-local files. Each report contains changed files, a concise summary, commands and exit status, self-review, and remaining concerns or `NONE`.
-- Exchange Scout, plan, and execution evidence through task-local files. Pass only relevant paths and compressed summaries between agents.
-- Sol reads compressed evidence and necessary files; it does not perform broad repository traversal, raw-log screening, routine coding, or ordinary test-failure repair loops.
-- If scope or risk crosses a higher-tier predicate, stop and upgrade before further edits. Never downgrade after editing starts.
-- Send ordinary implementation corrections to the same active executor. After 2 correction rounds under one task brief or plan, replan before any further correction and reset the count only after the new plan is accepted:
-  - for Tier 2 work with `Planner: none`, invoke `sol_compact_planner` and use its output as the new binding plan;
-  - for work already governed by a compact or full plan, return to the applicable Sol planner;
-  - for Tier 1, return `UPGRADE_NEEDED`, reclassify as at least Tier 2, and invoke `sol_compact_planner` before further correction.
-- `NEEDS_CONTEXT` names the exact missing facts. `UPGRADE_NEEDED` is returned before further editing when the current route is insufficient.
-- Claim completion only from fresh evidence satisfying every acceptance criterion.
-
-## Fallback dispatch contracts
-
-When a named custom agent is unavailable, dispatch a fresh agent with the matching configuration and contract:
-
-- `sol_planner`: `selected.sol`, high reasoning, read-only; full planning or verification contract.
-- `sol_compact_planner`: `selected.sol`, medium reasoning, read-only; the 400-token compact-plan contract.
-- `luna_scout`: `selected.luna`, low reasoning, read-only; the 250-token discovery-evidence contract.
-- `luna_executor`: `selected.luna`, medium reasoning, workspace-write; Tier 2 and Tier 3 implementation with a stop-before-expansion contract and a 300-token report.
-- `luna_fast_executor`: `selected.luna`, low reasoning, workspace-write; Tier 1 direct execution and self-verification with a 300-token report.
-
-Reuse the same main executor for correction rounds and preserve the selected tier's Scout, planning, execution, and verification rules.
+- Preserve a compact record: goal, confirmed requirements, files/owners, decisions, exclusions, completed changes, failed cause and evidence, acceptance criteria, check commands/results and open questions. For large work checkpoint it using the existing task/auto-resume mechanism, otherwise a task-local note. On resume inspect only new evidence and continue the unfinished step. No unrelated logs, full chat or source dumps.
+- Stop before expanding scope (UPGRADE_NEEDED). For the affected subtask only, pass the same availability facts plus e.g. `{"failure":{"from":"luna/medium","cause":"tests","scope":"parser","corrections":0,"newEvidence":"failing empty-input assertion"}}` to the helper. Track the returned count per cause and scope across agents and replans. Allow **at most one** evidence-backed same-level correction for tests/acceptance, then escalate. Use `cross-module`, `architecture`, `unknown-cause`, `security` or `scope` to skip unsuitable rungs. Reclassify increased risk; never downgrade after editing.
+- Optional ladder: Luna Low → Luna Medium → Sol Medium → Sol High → Astra Medium → Astra High. Never repeat a failed rung after escalation. Stop at exhaustion. For permission, approval, network, service, quota or billing blockers report the external dependency immediately. Emit `Escalation: Luna -> Sol | Reason: cross-module | Scope: parser only`.
+- Verify fresh checks, diff and acceptance; Tier 3 includes integration, regression and failure paths. Report unresolved evidence. Execution summaries ≤300 output tokens plus relevant log paths. Where available record input, cached input, output, elapsed time, calls, corrections and measured usage; mark unknown subscription consumption unmeasured, never infer it from token prices.

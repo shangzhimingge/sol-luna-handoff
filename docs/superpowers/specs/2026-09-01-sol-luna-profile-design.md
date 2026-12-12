@@ -1,5 +1,7 @@
 # Sol → Luna Execution Profile Design
 
+> Historical only. Superseded by the [3.0 adaptive workflow](../../../skill/sol-luna-handoff/SKILL.md).
+
 ## Goal
 
 Add an opt-in `sol-luna` execution profile while preserving the current adaptive Sol/Terra/Luna workflow as the default. The profile must work for automatic Skill activation, standalone installation, the `codex-workflow-skills` mirror and composite Skill, and an existing local Codex installation.

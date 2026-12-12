@@ -10,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -21,13 +22,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cliPath = path.join(root, 'bin', 'cli.mjs');
 const bundledSkill = path.join(root, 'skill', 'sol-luna-handoff');
 const assets = path.join(bundledSkill, 'assets');
-const agentFiles = [
-  'sol-planner.toml',
-  'sol-compact-planner.toml',
-  'luna-scout.toml',
-  'luna-executor.toml',
-  'luna-fast-executor.toml',
-];
+const agentFiles = ['sol-planner.toml', 'sol-compact-planner.toml', 'luna-scout.toml', 'luna-executor.toml', 'luna-fast-executor.toml'];
+const managedAgentFiles = [...agentFiles.slice(0, 2), 'sol-executor.toml', 'sol-high-executor.toml', ...agentFiles.slice(2)];
+const astraAgentFiles = ['astra-planner.toml', 'astra-executor.toml', 'astra-high-executor.toml'];
 const startMarker = '<!-- BEGIN SOL-LUNA-HANDOFF MANAGED BLOCK -->';
 const endMarker = '<!-- END SOL-LUNA-HANDOFF MANAGED BLOCK -->';
 const profileConfigName = 'sol-luna-handoff.json';
@@ -64,7 +61,7 @@ test('model policy refreshes from a fresh catalogue, pins a pair, and resumes au
   const status = () => JSON.parse(run(['models', 'status']));
   const modelFile = (agent) => readFileSync(path.join(home, 'agents', agent + '.toml'), 'utf8');
   run(['install']);
-  assert.deepEqual(status().preferred, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna' });
+  assert.deepEqual(status().preferred, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna', astra: 'gpt-6.3-astra' });
   assert.match(modelFile('luna-executor'), /model = "gpt-6-luna"/);
   modelCache(home, ['gpt-6.2-sol', 'gpt-6-luna', 'gpt-6.2-luna', 'gpt-6.99-luna-preview']);
   const before = snapshot(home);
@@ -82,10 +79,10 @@ test('model policy refreshes from a fresh catalogue, pins a pair, and resumes au
   assert.equal(status().mode, 'pinned');
   modelCache(home, ['gpt-6.2-sol', 'gpt-6.10-sol', 'gpt-6-luna', 'gpt-6.2-luna'], new Date(0));
   run(['models', 'auto']);
-  assert.deepEqual(status().installed, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna' });
+  assert.deepEqual(status().installed, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna', astra: null });
   modelCache(home, ['gpt-6.2-sol', 'gpt-6.10-sol', 'gpt-6-luna', 'gpt-6.2-luna', 'gpt-6.9-sol']);
   run(['models', 'refresh']);
-  assert.deepEqual(status().installed, { sol: 'gpt-6.10-sol', luna: 'gpt-6.2-luna' });
+  assert.deepEqual(status().installed, { sol: 'gpt-6.10-sol', luna: 'gpt-6.2-luna', astra: null });
   run(['doctor']);
   run(['uninstall']);
   assert.equal(existsSync(path.join(home, 'sol-luna-models.json')), false);
@@ -149,8 +146,8 @@ test('the exact 2.1.0 Skill refresh preserves auto mode and selected models', (t
   assertSkillInstalled(home);
   const state = JSON.parse(readFileSync(path.join(home, 'sol-luna-models.json'), 'utf8'));
   assert.equal(state.mode, 'auto');
-  assert.deepEqual(state.selected, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna' });
-  assert.deepEqual(state.preferred, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna' });
+  assert.deepEqual(state.selected, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna', astra: null });
+  assert.deepEqual(state.preferred, { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna', astra: 'gpt-6.3-astra' });
 });
 
 function listFiles(directory, prefix = '') {
@@ -207,7 +204,7 @@ function normalizedText(file) {
 
 function assertInstalled(codexHome) {
   assertSkillInstalled(codexHome);
-  for (const fileName of agentFiles) {
+  for (const fileName of managedAgentFiles) {
     assert.equal(
       hashFile(path.join(codexHome, 'agents', fileName)),
       hashFile(path.join(assets, fileName)),
@@ -286,7 +283,7 @@ test('no arguments performs a complete install and preserves unrelated global ru
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Installed Sol.*Luna Handoff/u);
   assertInstalled(codexHome);
-  assert.deepEqual(readProfile(codexHome), { schemaVersion: 2, workflow: 'sol-luna' });
+  assert.deepEqual(readProfile(codexHome), { schemaVersion: 3, workflow: 'adaptive-multi-model' });
   assert.match(readFileSync(path.join(codexHome, 'AGENTS.md'), 'utf8'), /^# Existing rules\n/u);
 });
 
@@ -484,7 +481,7 @@ test('an exact v1.4.0 CRLF installation is atomically upgraded', (t) => {
 
   assert.equal(result.status, 0, result.stderr);
   assertInstalled(codexHome);
-  assert.deepEqual(readProfile(codexHome), { schemaVersion: 2, workflow: 'sol-luna' });
+  assert.deepEqual(readProfile(codexHome), { schemaVersion: 3, workflow: 'adaptive-multi-model' });
   assert.match(readFileSync(path.join(codexHome, 'AGENTS.md'), 'utf8'), /^# Preserve this rule\r\n/u);
 });
 
@@ -502,7 +499,7 @@ test('an exact v1.5.0 Skill tree is atomically upgraded to the default Sol-Luna 
 
   assert.equal(result.status, 0, result.stderr);
   assertInstalled(codexHome);
-  assert.deepEqual(readProfile(codexHome), { schemaVersion: 2, workflow: 'sol-luna' });
+  assert.deepEqual(readProfile(codexHome), { schemaVersion: 3, workflow: 'adaptive-multi-model' });
 });
 
 test('an exact v1.6 Skill tree is atomically upgraded to the default Sol-Luna profile', (t) => {
@@ -519,11 +516,11 @@ test('an exact v1.6 Skill tree is atomically upgraded to the default Sol-Luna pr
 
   assert.equal(result.status, 0, result.stderr);
   assertInstalled(codexHome);
-  assert.deepEqual(readProfile(codexHome), { schemaVersion: 2, workflow: 'sol-luna' });
+  assert.deepEqual(readProfile(codexHome), { schemaVersion: 3, workflow: 'adaptive-multi-model' });
 });
 
 test('v1.6 Luna executor LF, CRLF, and mixed checkout hashes are allowlisted', () => {
-  const cli = readFileSync(cliPath, 'utf8');
+  const cli = readFileSync(path.join(bundledSkill, 'scripts', 'installer.mjs'), 'utf8');
   for (const hash of [
     '7F6E96C0A70D268E14B80C9C97A14B8A85F92BD29269613F325DAC65D927BE0A',
     'A3E0F1D48B537A0F6A5E48D1F952438E4F2149E8CB76DB0FF24A629231CD1984',
@@ -633,10 +630,10 @@ test('doctor is read-only and detects drift', (t) => {
   assert.deepEqual(snapshot(codexHome), before);
 });
 
-test('doctor requires the exact v2 workflow configuration', (t) => {
+test('doctor requires the exact v3 workflow configuration', (t) => {
   const codexHome = makeCodexHome(t);
   assert.equal(runCli(codexHome, ['install']).status, 0);
-  assert.deepEqual(readProfile(codexHome), { schemaVersion: 2, workflow: 'sol-luna' });
+  assert.deepEqual(readProfile(codexHome), { schemaVersion: 3, workflow: 'adaptive-multi-model' });
   assert.equal(runCli(codexHome, ['doctor']).status, 0);
   writeFileSync(path.join(codexHome, profileConfigName), '{\n  "schemaVersion": 1,\n  "executionProfile": "sol-luna"\n}\n', 'utf8');
   const legacy = runCli(codexHome, ['doctor']);
@@ -684,7 +681,7 @@ test('uninstall removes exact managed content and preserves unrelated AGENTS.md 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(path.join(codexHome, 'skills', 'sol-luna-handoff')), false);
   assert.equal(existsSync(path.join(codexHome, profileConfigName)), false);
-  for (const fileName of agentFiles) {
+  for (const fileName of managedAgentFiles) {
     assert.equal(existsSync(path.join(codexHome, 'agents', fileName)), false);
   }
   const remaining = readFileSync(path.join(codexHome, 'AGENTS.md'), 'utf8');
@@ -719,9 +716,10 @@ test('help succeeds and an unknown command is rejected', (t) => {
 });
 
 const v2Config = '{\n  "schemaVersion": 2,\n  "workflow": "sol-luna"\n}\n';
+const workflowV3Config = '{\n  "schemaVersion": 3,\n  "workflow": "adaptive-multi-model"\n}\n';
 
 for (const legacyProfile of ['adaptive', 'sol-luna']) {
-  test(`exact v1 ${legacyProfile} configuration migrates to the v2 workflow`, (t) => {
+  test(`exact v1 ${legacyProfile} configuration migrates to the v3 workflow`, (t) => {
     const codexHome = makeCodexHome(t);
     writeFileSync(
       path.join(codexHome, profileConfigName),
@@ -732,7 +730,7 @@ for (const legacyProfile of ['adaptive', 'sol-luna']) {
     const result = runCli(codexHome, ['install']);
 
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(path.join(codexHome, profileConfigName), 'utf8'), v2Config);
+    assert.equal(readFileSync(path.join(codexHome, profileConfigName), 'utf8'), workflowV3Config);
   });
 }
 
@@ -754,7 +752,7 @@ for (const invalidConfig of [
   });
 }
 
-test('install removes an exact managed Terra agent while preserving five active agents', (t) => {
+test('install removes an exact managed Terra agent while preserving seven core agents', (t) => {
   const codexHome = makeCodexHome(t);
   const retiredTerra = path.join(codexHome, 'agents', 'terra-executor.toml');
   mkdirSync(path.dirname(retiredTerra), { recursive: true });
@@ -764,7 +762,7 @@ test('install removes an exact managed Terra agent while preserving five active 
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(retiredTerra), false);
-  assert.equal(readdirSync(path.join(codexHome, 'agents')).filter((name) => name.endsWith('.toml')).length, 5);
+  assert.equal(readdirSync(path.join(codexHome, 'agents')).filter((name) => name.endsWith('.toml')).length, 7);
 });
 
 for (const fault of ['after-legacy-agent-removal', 'after-config-write']) {
@@ -812,4 +810,118 @@ test('uninstall removes exact legacy config and managed Terra residue', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(config), false);
   assert.equal(existsSync(retiredTerra), false);
+});
+
+test('v2.1.1 migration preserves non-default pair pins, global rules and rollback metadata', (t) => {
+  const home = makeCodexHome(t);
+  const head = 'e889044d19c004ca7758dcca84393005e92fc220';
+  if (!hasGitCommit(head)) return t.skip('2.1.1 commit not present in checkout');
+  restoreTaggedSkill(head, path.join(home, 'skills', 'sol-luna-handoff'));
+  const oldAssets = path.join(home, 'skills', 'sol-luna-handoff', 'assets');
+  const global = path.join(home, 'AGENTS.md');
+  writeFileSync(global, '# local rules\n' + readFileSync(path.join(oldAssets, 'global-agents.md'), 'utf8'));
+  writeFileSync(path.join(home, profileConfigName), v2Config);
+  const selected = { sol: 'gpt-6.9-sol', luna: 'gpt-6.4-luna' };
+  writeFileSync(path.join(home, 'sol-luna-models.json'), JSON.stringify({
+    schemaVersion: 1, mode: 'pinned', preferred: { sol: 'gpt-6.2-sol', luna: 'gpt-6-luna' }, selected,
+  }, null, 2) + '\n');
+  mkdirSync(path.join(home, 'agents'));
+  for (const name of agentFiles) {
+    const template = readFileSync(path.join(oldAssets, name), 'utf8');
+    writeFileSync(path.join(home, 'agents', name), template.replace(/^model = .+$/m, 'model = "' + selected[name.split('-')[0]] + '"'));
+  }
+  const before = snapshot(home);
+  for (const args of [['models', 'refresh'], ['models', 'auto'], ['models', 'set', '--sol', selected.sol, '--luna', selected.luna], ['install', '--agents-only']]) {
+    const partial = runCli(home, args);
+    assert.notEqual(partial.status, 0);
+    assert.match(partial.stderr, /full install/);
+    assert.deepEqual(snapshot(home), before);
+  }
+  const failed = runCli(home, ['install'], { NODE_ENV: 'test', SOL_LUNA_HANDOFF_TEST_FAULT: 'after-config-write' });
+  assert.match(failed.stderr, /Injected test fault/);
+  assert.deepEqual(snapshot(home), before);
+  const result = runCli(home, ['install']);
+  assert.match(readFileSync(global, 'utf8'), /^# local rules\n/);
+  assert.match(readFileSync(path.join(home, 'agents', 'sol-executor.toml'), 'utf8'), /gpt-6\.9-sol/);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readProfile(home), { schemaVersion: 3, workflow: 'adaptive-multi-model' });
+  assert.deepEqual(readdirSync(path.join(home, 'agents')).filter((name) => name.endsWith('.toml')).sort(), managedAgentFiles.slice().sort());
+  assert.equal(JSON.parse(readFileSync(path.join(home, 'sol-luna-models.json'))).mode, 'pinned');
+});
+
+test('Astra agents are optional, provision on discovery, and remain installed when cache goes stale', (t) => {
+  const home = makeCodexHome(t);
+  assert.equal(runCli(home, ['install']).status, 0);
+  for (const name of astraAgentFiles) assert.equal(existsSync(path.join(home, 'agents', name)), false);
+  modelCache(home, ['gpt-6.2-sol', 'gpt-6-luna', 'gpt-6.3-astra']);
+  const refreshed = runCli(home, ['models', 'refresh']);
+  assert.equal(refreshed.status, 0, refreshed.stderr);
+  assert.match(refreshed.stdout, /"restartRequired": true/);
+  for (const name of astraAgentFiles) assert.equal(existsSync(path.join(home, 'agents', name)), true);
+  const selected = JSON.parse(runCli(home, ['models', 'status']).stdout).selected.astra;
+  assert.equal(selected, 'gpt-6.3-astra');
+  modelCache(home, [], new Date(0));
+  assert.equal(runCli(home, ['models', 'refresh']).status, 0);
+  assert.equal(JSON.parse(runCli(home, ['models', 'status']).stdout).selected.astra, selected);
+  for (const name of astraAgentFiles) assert.equal(existsSync(path.join(home, 'agents', name)), true);
+});
+
+test('customized global managed blocks conflict on install and uninstall without mutation', (t) => {
+  const home = makeCodexHome(t);
+  assert.equal(runCli(home, ['install']).status, 0);
+  const global = path.join(home, 'AGENTS.md');
+  writeFileSync(global, readFileSync(global, 'utf8').replace('Select the adaptive Tier 1', 'Select a customized route'));
+  const before = snapshot(home);
+  for (const command of ['install', 'uninstall']) {
+    const result = runCli(home, [command]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /global rule|managed content/i);
+    assert.deepEqual(snapshot(home), before);
+  }
+});
+
+test('triple pin, invalid options, and uninstall rollback preserve the complete installed tree', (t) => {
+  const home = makeCodexHome(t);
+  modelCache(home, ['gpt-6.2-sol', 'gpt-6-luna', 'gpt-6.3-astra', 'gpt-7-astra']);
+  assert.equal(runCli(home).status, 0);
+  const pair = ['--sol', 'gpt-6.2-sol', '--luna', 'gpt-6-luna'];
+  const set = runCli(home, ['models', 'set', '--astra', 'gpt-6.3-astra', ...pair]);
+  assert.equal(set.status, 0, set.stderr);
+  assert.equal(JSON.parse(set.stdout).astraPinned, true);
+  assert.match(readFileSync(path.join(home, 'agents', 'astra-planner.toml'), 'utf8'), /gpt-6\.3-astra/);
+  const before = snapshot(home);
+  for (const flags of [['--astra', 'gpt-7-astra'], [...pair, '--sol', 'gpt-6.2-sol'], [...pair, '--astra', 'gpt-8-astra']]) {
+    assert.notEqual(runCli(home, ['models', 'set', ...flags]).status, 0);
+    assert.deepEqual(snapshot(home), before);
+  }
+  const failed = runCli(home, ['uninstall'], { NODE_ENV: 'test', SOL_LUNA_HANDOFF_TEST_FAULT: 'after-uninstall-writes' });
+  assert.match(failed.stderr, /Injected test fault/);
+  assert.deepEqual(snapshot(home), before);
+  assert.equal(runCli(home, ['uninstall']).status, 0);
+  assert.deepEqual(readdirSync(path.join(home, 'agents')), []);
+});
+
+test('a linked agents directory is never followed for mutation', (t) => {
+  const home = makeCodexHome(t);
+  const outside = makeCodexHome(t);
+  symlinkSync(outside, path.join(home, 'agents'), process.platform === 'win32' ? 'junction' : 'dir');
+  for (const args of [['install'], ['models', 'refresh'], ['uninstall']]) {
+    assert.match(runCli(home, args).stderr, /symbolic link/);
+    assert.deepEqual(readdirSync(outside), []);
+  }
+});
+
+test('global rules round-trip UTF-8 BOM and missing final newline byte for byte', (t) => {
+  const home = makeCodexHome(t);
+  const global = path.join(home, 'AGENTS.md');
+  for (const original of ['\uFEFF# 私有规则\r\n', '# no final newline', '\uFEFF# no final newline']) {
+    writeFileSync(global, original);
+    assert.equal(runCli(home, ['install']).status, 0);
+    assert.equal(readFileSync(global, 'utf8').startsWith('\uFEFF'), original.startsWith('\uFEFF'));
+    const before = snapshot(home);
+    assert.equal(runCli(home, ['install']).status, 0);
+    assert.deepEqual(snapshot(home), before);
+    assert.equal(runCli(home, ['uninstall']).status, 0);
+    assert.deepEqual(readFileSync(global), Buffer.from(original));
+  }
 });

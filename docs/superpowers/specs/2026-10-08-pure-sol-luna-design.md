@@ -1,5 +1,7 @@
 # Pure Sol-Luna Workflow Design
 
+> Historical only. Superseded by the [3.0 adaptive workflow](../../../skill/sol-luna-handoff/SKILL.md).
+
 **Status:** Supersedes the active routing and installer decisions in the earlier profile designs. Historical specifications remain for migration provenance.
 
 ## Goal

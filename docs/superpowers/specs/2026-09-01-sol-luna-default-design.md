@@ -1,5 +1,7 @@
 # Default Sol-Luna Profile Design
 
+> Historical only. Superseded by the [3.0 adaptive workflow](../../../skill/sol-luna-handoff/SKILL.md).
+
 ## Goal
 
 Make `sol-luna` the default execution profile while retaining `adaptive` as an explicit opt-in. Release the standalone package as 1.6.0 and the workflow pack as 1.4.0.

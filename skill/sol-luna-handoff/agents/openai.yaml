@@ -1,4 +1,4 @@
 interface:
-  display_name: "Sol → Luna Workflow"
-  short_description: "Sol plans and verifies; Luna discovers and executes."
-  default_prompt: "Use $sol-luna-handoff to classify the task, apply conditional Luna discovery and the minimum necessary Sol planning, execute every tier with Luna, and preserve mandatory Sol verification for Tier 3."
+  display_name: "Sol-Luna Adaptive Handoff"
+  short_description: "Route work across Luna, Sol and optional Astra."
+  default_prompt: "Use $sol-luna-handoff to select the least costly reliable direct or handoff route, preserve evidence and verify the result."

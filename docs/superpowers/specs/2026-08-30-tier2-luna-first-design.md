@@ -1,5 +1,7 @@
 # Tier 2 Luna-first routing design
 
+> Historical only. Superseded by the [3.0 adaptive workflow](../../../skill/sol-luna-handoff/SKILL.md).
+
 ## Problem
 
 The former Tier 2 boundary treated file count and work labels such as business logic or debugging as model-capability proxies. That sent bounded work with an explicit strategy and observable acceptance evidence to Terra even when Luna could execute it reliably. The new boundary makes Luna the cost-aware default and reserves Terra for a closed set of reasoning and uncertainty exceptions.

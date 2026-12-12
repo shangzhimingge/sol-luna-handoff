@@ -8,6 +8,8 @@ $skillDirectory = Join-Path $repositoryRoot 'skill\sol-luna-handoff'
 $installerPath = Join-Path $skillDirectory 'scripts\install-agents.ps1'
 $assetsDirectory = Join-Path $skillDirectory 'assets'
 $agentFiles = @(
+    'sol-executor.toml',
+    'sol-high-executor.toml',
     'sol-planner.toml',
     'sol-compact-planner.toml',
     'luna-scout.toml',
@@ -46,22 +48,27 @@ function Invoke-TestInstaller {
 
         [switch]$WhatIf,
 
+        [switch]$AgentsOnly,
+
         [string]$Fault = ''
     )
 
+    $oldNodeEnv = $env:NODE_ENV
     $hadCodexHome = Test-Path Env:CODEX_HOME
     $previousCodexHome = $env:CODEX_HOME
     $hadFault = Test-Path Env:SOL_LUNA_HANDOFF_TEST_FAULT
     $previousFault = $env:SOL_LUNA_HANDOFF_TEST_FAULT
     try {
+        $env:NODE_ENV = 'test'
         $env:CODEX_HOME = $CodexHome
         if ($Fault) {
             $env:SOL_LUNA_HANDOFF_TEST_FAULT = $Fault
         } else {
             Remove-Item Env:SOL_LUNA_HANDOFF_TEST_FAULT -ErrorAction SilentlyContinue
         }
-        & $installerPath -WhatIf:$WhatIf | Out-Null
+        & $installerPath -AgentsOnly:$AgentsOnly -WhatIf:$WhatIf | Out-Null
     } finally {
+        $env:NODE_ENV = $oldNodeEnv
         if ($hadCodexHome) {
             $env:CODEX_HOME = $previousCodexHome
         } else {
@@ -161,8 +168,8 @@ function Test-FreshInstall {
         Assert-True ($globalContent.Contains($startMarker)) 'fresh install must add the managed start marker'
         Assert-True ($globalContent.Contains($endMarker)) 'fresh install must add the managed end marker'
         $profile = [System.IO.File]::ReadAllText((Join-Path $codexHome 'sol-luna-handoff.json')) | ConvertFrom-Json
-        Assert-True ($profile.schemaVersion -eq 2) 'fresh install must write workflow schema 2'
-        Assert-True ($profile.workflow -ceq 'sol-luna') 'fresh install must write the only supported workflow'
+        Assert-True ($profile.schemaVersion -eq 3) 'fresh install must write workflow schema 3'
+        Assert-True ($profile.workflow -ceq 'adaptive-multi-model') 'fresh install must write the only supported workflow'
         Write-Output 'PASS fresh install copies agents and global block'
     } finally {
         Remove-Item -LiteralPath $codexHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -180,8 +187,8 @@ function Test-LegacyConfigMigration {
         )
         Invoke-TestInstaller $codexHome
         $profile = [System.IO.File]::ReadAllText($profilePath) | ConvertFrom-Json
-        Assert-True ($profile.schemaVersion -eq 2) 'legacy config must migrate to schema 2'
-        Assert-True ($profile.workflow -ceq 'sol-luna') 'legacy config must migrate to Sol-Luna workflow'
+        Assert-True ($profile.schemaVersion -eq 3) 'legacy config must migrate to schema 3'
+        Assert-True ($profile.workflow -ceq 'adaptive-multi-model') 'legacy config must migrate to adaptive workflow'
         Write-Output 'PASS PowerShell installer migrates legacy configuration'
     } finally {
         Remove-Item -LiteralPath $codexHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -320,11 +327,13 @@ function Test-V100Upgrade {
             )
 
             $oldManagedBlock = @(
-                $startMarker,
-                '## Sol-Luna project workflow',
+                '<!-- BEGIN SOL-LUNA-HANDOFF MANAGED BLOCK -->',
+                ('## Sol' + [char]0x2013 + 'Luna project workflow'),
                 '',
-                'For every project artifact task, use the fixed Sol-Luna-Sol route.',
-                $endMarker
+                'For every task that creates, modifies, fixes, refactors, reviews, tests, or configures software or project artifacts, including project documentation, you must load and follow `$sol-luna-handoff`. Route the work through Sol planning, Luna execution, and Sol verification, and advance automatically between stages without pausing for routine confirmation.',
+                '',
+                'This rule excludes general Q&A, translation, and prose-only work that does not modify a project artifact.',
+                '<!-- END SOL-LUNA-HANDOFF MANAGED BLOCK -->'
             ) -join "`n"
             $globalAgentsPath = Join-Path $codexHome 'AGENTS.md'
             [System.IO.File]::WriteAllText($globalAgentsPath, "# Keep this rule`n`n$oldManagedBlock`n", $utf8NoBom)
@@ -339,7 +348,7 @@ function Test-V100Upgrade {
             }
             $globalContent = [System.IO.File]::ReadAllText($globalAgentsPath)
             Assert-True ($globalContent.Contains('# Keep this rule')) 'v1.0 upgrade must preserve unrelated global guidance'
-            Assert-True ($globalContent.Contains('Tier 1, Tier 2, or Tier 3 Sol-Luna route')) 'v1.0 upgrade must replace the managed rule'
+            Assert-True ($globalContent.Contains('adaptive Tier 1, Tier 2 or Tier 3 route')) 'v1.0 upgrade must replace the managed rule'
             Write-Output "PASS v1.0 $newlineStyle built-in agent upgrades to canonical bytes"
         } finally {
             Remove-Item -LiteralPath $codexHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -376,22 +385,48 @@ function Get-V110BundledAgentContent {
         [string]$NewlineStyle = 'LF'
     )
 
-    $utf8Strict = [System.Text.UTF8Encoding]::new($false, $true)
-    if ($FileName -ceq 'luna-executor.toml') {
-        $content = @(
-            'name = "luna_executor"',
-            'description = "Implements an approved plan, runs its checks, and returns concise evidence."',
-            'model = "gpt-5.6-luna"',
-            'model_reasoning_effort = "medium"',
-            'sandbox_mode = "workspace-write"',
-            'developer_instructions = """',
-            'Execute the supplied plan as a binding contract. Make only in-scope changes, run every specified verification command, inspect the resulting diff, and self-review against every acceptance criterion. Stop before further edits and report UPGRADE_NEEDED if discovered scope or risk exceeds the supplied tier. Return a report capped at 300 output tokens with changed files, concise summary, commands and exit status, self-review, and remaining concerns or NONE; raw command output may be stored in files and is excluded from the cap. If context is missing, return NEEDS_CONTEXT with exact missing facts. Do not redesign or broaden scope.',
-            '"""',
-            ''
-        ) -join "`n"
-    } else {
-        $content = [System.IO.File]::ReadAllText((Join-Path $assetsDirectory $FileName), $utf8Strict)
-        $content = $content.Replace('gpt-6.2-sol', 'gpt-5.6-sol').Replace('gpt-6-luna', 'gpt-5.6-luna')
+    # Frozen published fixtures: do not derive old prompts from current templates.
+    $content = switch ($FileName) {
+        'sol-planner.toml' {
+            @(
+                'name = "sol_planner"',
+                'description = "Plans demanding work and verifies completed implementations against explicit acceptance criteria."',
+                'model = "gpt-5.6-sol"',
+                'model_reasoning_effort = "high"',
+                'sandbox_mode = "read-only"',
+                'developer_instructions = """',
+                'Act as the planning and verification authority. During planning, inspect relevant context and return scope, ordered steps, exact constraints, affected files, verification commands, and acceptance criteria. During verification, compare implementation evidence against every acceptance criterion and return either VERIFIED or a bounded numbered findings list. Do not implement changes.',
+                '"""',
+                ''
+            ) -join "`n"
+        }
+        'luna-fast-executor.toml' {
+            @(
+                'name = "luna_fast_executor"',
+                'description = "Directly implements and self-verifies small, low-risk project work."',
+                'model = "gpt-5.6-luna"',
+                'model_reasoning_effort = "low"',
+                'sandbox_mode = "workspace-write"',
+                'developer_instructions = """',
+                'Execute the supplied small, low-risk task directly. Make only in-scope changes, run the focused checks, inspect the diff, and self-verify every acceptance condition. Stop before further edits and report UPGRADE_NEEDED if discovered scope or risk exceeds the supplied tier. Return a report capped at 300 output tokens with changed files, concise summary, commands and exit status, self-review, and remaining concerns or NONE; raw command output may be stored in files and is excluded from the cap. If context is missing, return NEEDS_CONTEXT with exact missing facts. Do not redesign or broaden scope.',
+                '"""',
+                ''
+            ) -join "`n"
+        }
+        'luna-executor.toml' {
+            @(
+                'name = "luna_executor"',
+                'description = "Implements an approved plan, runs its checks, and returns concise evidence."',
+                'model = "gpt-5.6-luna"',
+                'model_reasoning_effort = "medium"',
+                'sandbox_mode = "workspace-write"',
+                'developer_instructions = """',
+                'Execute the supplied plan as a binding contract. Make only in-scope changes, run every specified verification command, inspect the resulting diff, and self-review against every acceptance criterion. Stop before further edits and report UPGRADE_NEEDED if discovered scope or risk exceeds the supplied tier. Return a report capped at 300 output tokens with changed files, concise summary, commands and exit status, self-review, and remaining concerns or NONE; raw command output may be stored in files and is excluded from the cap. If context is missing, return NEEDS_CONTEXT with exact missing facts. Do not redesign or broaden scope.',
+                '"""',
+                ''
+            ) -join "`n"
+        }
+        default { throw "Unknown fixture: $FileName" }
     }
     $lfContent = $content.Replace("`r`n", "`n").Replace("`r", "`n")
     if ($NewlineStyle -ceq 'CRLF') {
@@ -579,18 +614,24 @@ function Test-WhatIfDoesNotMutate {
     }
 }
 
-function Test-PureSolLunaContracts {
+function Test-AdaptiveContracts {
     $skill = [System.IO.File]::ReadAllText((Join-Path $skillDirectory 'SKILL.md'))
     $installer = [System.IO.File]::ReadAllText($installerPath)
     $interfaceMetadata = [System.IO.File]::ReadAllText((Join-Path $skillDirectory 'agents\openai.yaml'))
     $globalRule = [System.IO.File]::ReadAllText((Join-Path $assetsDirectory 'global-agents.md'))
-    Assert-True ($skill.Contains('Executor: luna')) 'route line must select Luna'
-    Assert-True ($skill.Contains('Tier 3: Sol-Luna-Sol')) 'Tier 3 must retain Sol-Luna-Sol'
-    Assert-True (-not ($skill -match '(?i)terra|adaptive')) 'active routing must not mention retired lanes'
-    Assert-True (-not ($interfaceMetadata -match '(?i)terra|adaptive')) 'metadata must describe only Sol-Luna'
-    Assert-True (-not ($globalRule -match '(?i)terra|adaptive')) 'global rule must describe only Sol-Luna'
+    Assert-True ($skill.Contains('route.mjs')) 'Skill must use the routing module'
+    Assert-True ($skill.Contains('adaptive-multi-model')) 'Skill must require workflow v3'
+    Assert-True ($interfaceMetadata.Contains('Astra')) 'metadata must describe Astra'
+    Assert-True ($globalRule.Contains('never start a nested workflow')) 'global activation excludes nested routing'
+    Assert-True ($installer.Contains('installer.mjs')) 'PowerShell must invoke the shared engine'
+    $installer = [System.IO.File]::ReadAllText((Join-Path $skillDirectory 'scripts\installer.mjs'))
 
     $expectedAgents = @(
+        @{ File = 'sol-executor.toml'; Name = 'sol_executor'; Model = 'gpt-6.2-sol'; Effort = 'medium'; Sandbox = 'workspace-write' },
+        @{ File = 'sol-high-executor.toml'; Name = 'sol_high_executor'; Model = 'gpt-6.2-sol'; Effort = 'high'; Sandbox = 'workspace-write' },
+        @{ File = 'astra-planner.toml'; Name = 'astra_planner'; Model = 'gpt-6.3-astra'; Effort = 'high'; Sandbox = 'read-only' },
+        @{ File = 'astra-executor.toml'; Name = 'astra_executor'; Model = 'gpt-6.3-astra'; Effort = 'medium'; Sandbox = 'workspace-write' },
+        @{ File = 'astra-high-executor.toml'; Name = 'astra_high_executor'; Model = 'gpt-6.3-astra'; Effort = 'high'; Sandbox = 'workspace-write' },
         @{ File = 'sol-planner.toml'; Name = 'sol_planner'; Model = 'gpt-6.2-sol'; Effort = 'high'; Sandbox = 'read-only' },
         @{ File = 'sol-compact-planner.toml'; Name = 'sol_compact_planner'; Model = 'gpt-6.2-sol'; Effort = 'medium'; Sandbox = 'read-only' },
         @{ File = 'luna-scout.toml'; Name = 'luna_scout'; Model = 'gpt-6-luna'; Effort = 'low'; Sandbox = 'read-only' },
@@ -619,15 +660,38 @@ function Test-PureSolLunaContracts {
         $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
         Assert-True (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) "$($file.Name) must not contain a UTF-8 BOM"
     }
-    Write-Output 'PASS pure Sol-Luna routing and agent contracts'
+    Write-Output 'PASS adaptive routing and agent contracts'
 }
+function Test-AgentsOnly {
+    $codexHome = New-TemporaryCodexHome
+    try {
+        $cache = @{
+            fetched_at = [DateTime]::UtcNow.ToString('o')
+            models = @(@{
+                slug = 'gpt-6.3-astra'
+                visibility = 'list'
+                supported_reasoning_levels = @(@{ effort = 'medium' }, @{ effort = 'high' })
+            })
+        }
+        [IO.File]::WriteAllText((Join-Path $codexHome 'models_cache.json'), ($cache | ConvertTo-Json -Depth 6), $utf8NoBom)
+        Invoke-TestInstaller $codexHome -AgentsOnly
+        Assert-True (Test-Path -LiteralPath (Join-Path $codexHome 'agents\astra-executor.toml')) 'listed Astra is installed'
+        foreach ($name in @('skills', 'AGENTS.md', 'sol-luna-handoff.json')) {
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $codexHome $name))) "agents-only must leave $name alone"
+        }
+        Write-Output 'PASS -AgentsOnly installs optional Astra without activation'
+    } finally {
+        Remove-Item -LiteralPath $codexHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+Test-AgentsOnly
 Test-DifferingAgentCollisions
 Test-FreshInstall
 Test-LegacyConfigMigration
 Test-RetiredTerraRollback
 Test-ProfileDirectoryCollisionAbortsBeforeMutation
 Test-PostWriteFailureRestoresExactSnapshot
-Test-PureSolLunaContracts
+Test-AdaptiveContracts
 Test-V100Upgrade
 Test-V110Upgrade
 Test-V110UpgradeWithLaterUnknownCollisionIsAtomic

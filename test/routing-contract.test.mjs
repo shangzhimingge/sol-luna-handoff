@@ -1,90 +1,122 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { classify, recover, route } from '../skill/sol-luna-handoff/assets/route.mjs';
+import { preferred } from '../skill/sol-luna-handoff/assets/model-policy.mjs';
 
-const read = (relative) => readFile(new URL(`../${relative}`, import.meta.url), 'utf8');
+const policy = { selected: preferred, availability: { luna: 'listed', sol: 'listed', astra: 'listed' } };
+const simple = { files: 2, lines: 100, subsystems: 1, acceptance: true, simple: true };
+const read = (file) => readFileSync(new URL('../skill/sol-luna-handoff/' + file, import.meta.url), 'utf8');
+const without = (...families) => ({
+  ...policy,
+  availability: { ...policy.availability, ...Object.fromEntries(families.map((family) => [family, 'unavailable'])) },
+});
 
-function includesAll(text, expected) {
-  for (const value of expected) assert.match(text, value);
+for (const [example, task, tier, level] of [
+  ['README typo', { ...simple, files: 1, lines: 1 }, 1, 'luna/low'],
+  ['simple config at inclusive limits', simple, 1, 'luna/low'],
+  ['ordinary Python plugin feature', { files: 4 }, 2, 'sol/medium'],
+  ['Java method, not mechanical', { ...simple, simple: false }, 2, 'sol/medium'],
+  ['bounded WebUI', { files: 8, subsystems: 2 }, 2, 'sol/medium'],
+  ['complex plugin compatibility', { ...simple, risks: ['compatibility'] }, 3, 'astra/medium'],
+  ['hard unknown bug', { risks: ['unknown-cause'] }, 3, 'astra/high'],
+  ['large coupled redesign', { files: 15, risks: ['architecture'], coupled: true, separable: true }, 3, 'astra/high'],
+  ['explicitly bounded low-risk subtask', { lowRiskBrief: true }, 2, 'luna/medium'],
+]) {
+  test(example, () => {
+    const result = route(task, policy);
+    assert.equal(result.tier, tier);
+    assert.equal(result.strategy, 'direct');
+    assert.equal(result.executor.level, level);
+    assert.equal(result.scout, 'none');
+    assert.equal(result.runtime, 'unconfirmed');
+    assert.equal(result.reviewer, tier === 2 ? 'conditional' : 'self');
+  });
 }
 
-test('the workflow exposes one Sol-Luna route and no retired execution lane', async () => {
-  const [skill, metadata, globalRule] = await Promise.all([
-    read('skill/sol-luna-handoff/SKILL.md'),
-    read('skill/sol-luna-handoff/agents/openai.yaml'),
-    read('skill/sol-luna-handoff/assets/global-agents.md'),
-  ]);
-  includesAll(skill, [
-    /Every tier selects Luna/i,
-    /Tier 1 uses `luna_fast_executor`/,
-    /Tier 2 and Tier 3 use `luna_executor`/,
-    /Route: Tier N - \{reason\}; Scout: yes\|no; Planner: none\|compact\|full; Executor: luna/,
-    /Tier 3: Sol-Luna-Sol/,
-    /mandatory high-reasoning verification/i,
-  ]);
-  for (const text of [skill, metadata, globalRule]) {
-    assert.doesNotMatch(text, /terra|adaptive|execution profile|executor-family handoff/i);
+test('tier precedence and missing bounds', () => {
+  for (const key in simple) assert.equal(classify({ ...simple, [key]: undefined }), 2);
+  for (const change of [{ files: 3 }, { lines: 101 }, { subsystems: 2 }]) assert.equal(classify({ ...simple, ...change }), 2);
+  for (const risk of ['security', 'permissions', 'state', 'migration', 'public-api', 'concurrency', 'deployment', 'unbounded']) {
+    assert.equal(classify({ ...simple, risks: [risk] }), 3);
   }
-  assert.equal(existsSync(new URL('../skill/sol-luna-handoff/assets/terra-executor.toml', import.meta.url)), false);
+  assert.equal(classify({ files: 9 }), 3);
+  assert.throws(() => classify({ files: -1 }));
+  assert.throws(() => classify({ risks: ['typo'] }));
 });
 
-test('configuration contract is schema 2 and has one workflow', async () => {
-  const [skill, cli, powershell] = await Promise.all([
-    read('skill/sol-luna-handoff/SKILL.md'),
-    read('bin/cli.mjs'),
-    read('skill/sol-luna-handoff/scripts/install-agents.ps1'),
-  ]);
-  includesAll(skill, [/schema version `2`/i, /`workflow` equal to `sol-luna`/i, /missing document selects this sole workflow/i]);
-  includesAll(cli, [/schemaVersion: 2/, /workflow: 'sol-luna'/, /legacyConfigTexts/, /retiredTerraHashes/]);
-  includesAll(powershell, [/`"schemaVersion`": 2/, /`"workflow`": `"sol-luna`"/, /retiredTerraHashes/]);
-  assert.doesNotMatch(cli, /--profile|requestedProfile|executionProfile: profile/);
-  assert.doesNotMatch(powershell, /\[string\]\$Profile|ValidateSet\('adaptive'/);
+test('handoff reuses the planner; scout and independent review require evidence', () => {
+  const task = { files: 12, risks: ['architecture'], separable: true, missingEvidence: true };
+  const result = route(task, policy);
+  assert.equal(result.strategy, 'handoff');
+  assert.equal(result.scout.role, 'luna_scout');
+  assert.equal(result.planner.level, 'astra/high');
+  assert.equal(result.executor.level, 'sol/medium');
+  assert.equal(result.reviewer, result.planner);
+  assert.equal(route({ ...task, difficultPlan: true }, policy).executor.level, 'sol/high');
+  assert.equal(route({ ...simple, missingEvidence: true }, policy).scout, 'none');
+  assert.equal(route({ files: 9, independentReview: true }, policy).reviewer.role, 'astra_planner');
+  const review = route({ ...task, reviewOnly: true }, policy);
+  assert.equal(review.executor, 'none');
+  assert.equal(review.reviewer.role, 'astra_planner');
 });
 
-test('agent models and permissions match the 2.0 contract', async () => {
-  const expected = [
-    ['sol-planner.toml', 'sol_planner', 'gpt-6.2-sol', 'high', 'read-only'],
-    ['sol-compact-planner.toml', 'sol_compact_planner', 'gpt-6.2-sol', 'medium', 'read-only'],
-    ['luna-scout.toml', 'luna_scout', 'gpt-6-luna', 'low', 'read-only'],
-    ['luna-executor.toml', 'luna_executor', 'gpt-6-luna', 'medium', 'workspace-write'],
-    ['luna-fast-executor.toml', 'luna_fast_executor', 'gpt-6-luna', 'low', 'workspace-write'],
-  ];
-  for (const [file, name, model, effort, sandbox] of expected) {
-    const text = await read(`skill/sol-luna-handoff/assets/${file}`);
-    includesAll(text, [
-      new RegExp(`name = "${name}"`),
-      new RegExp(`model = "${model.replace('.', '\\.')}"`),
-      new RegExp(`model_reasoning_effort = "${effort}"`),
-      new RegExp(`sandbox_mode = "${sandbox}"`),
-    ]);
+test('no unsuitable fallback, even when catalogue and client differ', () => {
+  const fallback = route({ files: 9, separable: true }, without('astra'));
+  assert.equal(fallback.executor.level, 'sol/high');
+  assert.match(fallback.reason, /unavailable/);
+  assert.equal(route({ files: 9 }, without('astra', 'sol')).action, 'blocked');
+  assert.equal(route(simple, without('luna', 'sol')).action, 'blocked');
+  assert.equal(route({}, without('sol')).executor.level, 'astra/medium');
+  assert.equal(route({ unavailable: ['sol_executor'] }, policy).executor.level, 'sol/high');
+  assert.equal(route({ live: { [preferred.sol]: ['high'] }, files: 10 }, policy).executor.level, 'sol/high');
+  assert.equal(route({ live: {} }, policy).action, 'blocked');
+  const stale = { ...policy, availability: { sol: 'unconfirmed' } };
+  assert.equal(route({}, stale).action, 'blocked');
+  assert.equal(route({ live: { [preferred.sol]: ['medium'] } }, stale).executor.role, 'sol_executor');
+});
+
+const retry = (from, cause, extra = {}, models = policy) =>
+  recover({ failure: { from, cause, scope: 'parser', ...extra } }, models);
+
+test('only one evidence-backed correction per cause; strictly bounded escalation', () => {
+  const attempt = retry('luna/low', 'tests', { newEvidence: 'empty input' });
+  assert.equal(attempt.action, 'correct');
+  let from = attempt.executor.level;
+  for (const next of ['luna/medium', 'sol/medium', 'sol/high', 'astra/medium', 'astra/high']) {
+    const result = retry(from, 'tests', { newEvidence: 'empty input', corrections: attempt.corrections });
+    assert.equal(result.action, 'escalate');
+    assert.equal(result.scope, 'parser');
+    assert.equal(result.executor.level, next);
+    from = next;
+  }
+  assert.equal(retry(from, 'tests', { corrections: 1 }).action, 'blocked');
+  assert.equal(retry('luna/low', 'tests').action, 'escalate');
+  assert.equal(retry('luna/low', 'cross-module').executor.level, 'sol/medium');
+  assert.equal(retry('sol/medium', 'architecture').executor.level, 'astra/medium');
+  assert.equal(retry('sol/medium', 'architecture', {}, without('astra')).executor.level, 'sol/high');
+  assert.equal(retry('sol/high', 'architecture', {}, without('astra')).action, 'blocked');
+  for (const cause of ['permission', 'approval', 'network', 'service', 'quota', 'billing']) {
+    assert.equal(retry('luna/low', cause, { newEvidence: 'GitHub permission denied' }).action, 'blocked');
   }
 });
 
-test('2.1.0 Skill digest is recognized as a legacy installation', async () => {
-  const cli = await read('bin/cli.mjs');
-  assert.match(cli, /23030ef008cfc7f8d82b61f9fc9639b0de0e5ecc4a8f27b4b8d7dc0f6fe18e00/);
-});
-
-test('tier thresholds, Scout triggers, correction limit, and budgets remain explicit', async () => {
-  const skill = await read('skill/sol-luna-handoff/SKILL.md');
-  includesAll(skill, [
-    /at most 2 expected changed files/,
-    /at most 100 expected changed lines/,
-    /more than 8 expected changed files/,
-    /diagnostic logs, traces, or error material contain more than 500 lines/,
-    /250 output tokens/,
-    /400 output tokens/,
-    /300 output tokens/,
-    /After 2 correction rounds/,
-  ]);
-});
-
-test('Luna stops for missing binding decisions and preserves evidence for Sol', async () => {
-  const [skill, executor] = await Promise.all([
-    read('skill/sol-luna-handoff/SKILL.md'),
-    read('skill/sol-luna-handoff/assets/luna-executor.toml'),
-  ]);
-  includesAll(skill, [/binding decision is missing/i, /stops before further edits/i, /UPGRADE_NEEDED/, /Sol replanning/i]);
-  includesAll(executor, [/binding decision is missing/i, /stop before further edits/i, /UPGRADE_NEEDED/, /evidence/, /check evidence/]);
+test('role names, models, efforts, sandbox requests and non-recursion match routing', () => {
+  for (const [name, effort] of Object.entries({
+    sol_planner: 'high', sol_compact_planner: 'medium', sol_executor: 'medium', sol_high_executor: 'high',
+    luna_fast_executor: 'low', luna_executor: 'medium', luna_scout: 'low',
+    astra_planner: 'high', astra_executor: 'medium', astra_high_executor: 'high',
+  })) {
+    const text = read('assets/' + name.replaceAll('_', '-') + '.toml');
+    const value = (field) => new RegExp('^' + field + ' = "([^"]+)"', 'm').exec(text)?.[1];
+    assert.equal(value('name'), name);
+    assert.equal(value('model'), preferred[name.split('_')[0]]);
+    assert.equal(value('model_reasoning_effort'), effort);
+    assert.equal(value('sandbox_mode'), name.endsWith('executor') ? 'workspace-write' : 'read-only');
+    assert.match(text, /Do not spawn agents/);
+    assert.doesNotMatch(text, /service_tier|approval_policy|danger-full-access/);
+  }
+  assert.match(read('SKILL.md'), /route\.mjs/);
+  assert.match(read('assets/global-agents.md'), /never start a nested workflow/);
+  assert.match(read('agents/openai.yaml'), /Astra/);
 });

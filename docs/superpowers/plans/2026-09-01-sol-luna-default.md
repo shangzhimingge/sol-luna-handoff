@@ -1,5 +1,7 @@
 # Default Sol-Luna Profile Implementation Plan
 
+> Historical only. Superseded by the [3.0 adaptive workflow](../../../skill/sol-luna-handoff/SKILL.md).
+
 1. **Default installation behavior.** First update `test/cli.test.mjs`, `test/package-e2e.test.mjs`, and `test/install-agents.tests.ps1` and observe the expected failures. Then change the CLI install default, PowerShell `$Profile` default, and help text. Verify and commit as `feat: make Sol-Luna the default install profile`.
 2. **Profileless routing behavior.** First update `test/routing-contract.test.mjs` and observe failure. Then change the canonical Skill preflight missing-config default and OpenAI metadata. Verify and commit as `feat: default profileless routing to Sol-Luna`.
 3. **Standalone release and documentation.** Add failing README/version/routing assertions, update both README files with prominent default-workflow guidance, update package version to 1.6.0, and verify the full npm and PowerShell suites plus the diff. Commit as `docs: emphasize default Sol-Luna workflow`.

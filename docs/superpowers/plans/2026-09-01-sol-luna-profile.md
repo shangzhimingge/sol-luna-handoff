@@ -1,5 +1,7 @@
 # Optional Sol → Luna Profile Implementation Plan
 
+> Historical only. Superseded by the [3.0 adaptive workflow](../../../skill/sol-luna-handoff/SKILL.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a persisted `sol-luna` execution profile that keeps the adaptive profile as default, routes Tier 2 and Tier 3 execution to Luna, mirrors the release into `codex-workflow-skills`, enables the profile locally, and pushes both repositories.
